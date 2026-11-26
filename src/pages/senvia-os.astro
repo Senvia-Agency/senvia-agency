@@ -14,7 +14,6 @@ import '../styles/senvia-os-v2.css';
 
 // o separador de criar conta abre direto (Login.tsx lê ?tab=signup)
 const signup = `${SITE.appUrl}/?tab=signup`;
-const demo = SITE.ctaFormUrl;
 const ext = { target: '_blank', rel: 'noopener noreferrer' };
 ---
 
@@ -52,7 +51,6 @@ const ext = { target: '_blank', rel: 'noopener noreferrer' };
               <p class="lede fade" style="--d:1">Conversas, vendas, faturas e equipa no mesmo sítio. Feito em Portugal e pronto a usar hoje.</p>
               <div class="actions fade" style="--d:2">
                 <a class="sbtn" href={signup} {...ext}>Testar grátis 14 dias</a>
-                <a class="sbtn sbtn-ghost" href={demo} {...ext}>Pedir demonstração</a>
               </div>
               <p class="fine fade" style="--d:3">Sem cartão. Depois, 49€ por mês + IVA.</p>
             </div>
@@ -268,10 +266,9 @@ const ext = { target: '_blank', rel: 'noopener noreferrer' };
             <div class="copy">
               <p class="eyebrow">Próximo passo</p>
               <h2 class="split">Experimenta 14 dias. <em>Sem cartão</em>.</h2>
-              <p class="lede fade" style="--d:1">Crias a conta em minutos e convidas a equipa. Se preferires, mostramos-te o sistema numa chamada curta.</p>
+              <p class="lede fade" style="--d:1">Crias a conta em minutos e convidas a equipa.</p>
               <div class="actions fade" style="--d:2">
                 <a class="sbtn" href={signup} {...ext}>Testar grátis 14 dias</a>
-                <a class="sbtn sbtn-ghost" href={demo} {...ext}>Pedir demonstração</a>
               </div>
             </div>
           </div>

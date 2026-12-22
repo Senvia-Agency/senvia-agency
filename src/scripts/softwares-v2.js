@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Q as PERF, governor, start, lighten, fgRenderer } from './v2-shared.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import Lenis from 'lenis';
@@ -41,13 +42,13 @@ function stepTo(st, tg, k){ for (const key in tg) st[key] += (tg[key] - st[key])
 /* ================= renderer e cena ================= */
 const canvas = document.getElementById('world');
 // no telemóvel: sem antialias e no máximo 1.5x (ecrãs 3x pintavam 4x mais píxeis por frame)
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: innerWidth >= 760, powerPreference: 'high-performance' });
-let DPR = Math.min(devicePixelRatio, innerWidth < 760 ? 1.5 : 2);
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: PERF.antialias, powerPreference: 'high-performance' });
+let DPR = PERF.dpr;
 renderer.setPixelRatio(DPR);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = PERF.shadowType;
 
 const scene = new THREE.Scene();
 const BG = new THREE.Color('#EEF2F3');
@@ -61,7 +62,7 @@ const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.1, 14
 scene.add(camera);
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.castShadow = true;
-sun.shadow.mapSize.set(innerWidth < 760 ? 1024 : 2048, innerWidth < 760 ? 1024 : 2048);
+sun.shadow.mapSize.set(PERF.shadowSize, PERF.shadowSize);
 Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 40 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
@@ -451,11 +452,11 @@ const PK = POPS.map((S, i) => {
 
 /* ================= camada da frente (outro canvas, por cima do texto) ================= */
 const fgCanvas = document.getElementById('fg');
-const fgR = new THREE.WebGLRenderer({ canvas: fgCanvas, alpha: true, antialias: true });
+const fgR = fgRenderer(fgCanvas);
 fgR.setPixelRatio(1);
 fgR.outputColorSpace = THREE.SRGBColorSpace; fgR.toneMapping = THREE.NeutralToneMapping; fgR.setClearColor(0x000000, 0);
 const fgScene = new THREE.Scene();
-fgScene.environment = new THREE.PMREMGenerator(fgR).fromScene(new RoomEnvironment(), 0.04).texture;
+if (PERF.fg) fgScene.environment = new THREE.PMREMGenerator(fgR).fromScene(new RoomEnvironment(), 0.04).texture;
 fgScene.add(new THREE.HemisphereLight(0xffffff, 0xbfd2da, 0.7));
 const fgSun = new THREE.DirectionalLight(0xffffff, 1.5); fgSun.position.set(-3, 5, 4); fgScene.add(fgSun);
 const fgCam = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.1, 60);
@@ -703,7 +704,8 @@ function updateBoard(cur, beat, bp, p, t, dt){
 }
 
 /* ================= ciclo ================= */
-let last = performance.now(), t0 = last, slowFrames = 0;
+const gov = governor(renderer);
+let last = performance.now(), t0 = last;
 let VEL = 0, ENERGY = 0, SY = 0, lastY = scrollY;
 const lag = { cur: -1, pos: 'left', beat: 0, wantPos: 'left', wantBeat: 0, t: 0 };
 function frame(now){
@@ -726,8 +728,7 @@ function frame(now){
   const [cxT, cyT, csT] = posSpec(lag.pos), kp = damp(dt, REDUCE ? 6 : 2.4);
   CX += (cxT - CX) * kp; CY += (cyT - CY) * kp; CS += (csT - CS) * kp;
 
-  if (dt > 0.026) slowFrames++; else slowFrames = Math.max(0, slowFrames - 1);
-  if (slowFrames > 90 && DPR > 1){ DPR = 1; renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight, false); slowFrames = 0; }
+  if (gov(dt)) DPR = renderer.getPixelRatio();
 
   nightAmt += ((chapters[cur].night ? 1 : 0) - nightAmt) * damp(dt, 2.2);
   BG.copy(ENV.day.bg).lerp(ENV.night.bg, nightAmt);
@@ -791,6 +792,10 @@ const lastChapterEl = chapters[chapters.length - 1].el;
 let worldHidden = false;
 function drawAll(){ boardKey = ''; PK.forEach((K) => K.redraw()); }
 Promise.all([400, 500, 600, 700, 800].map((w) => document.fonts.load(`${w} 20px Inter`)).concat([document.fonts.load('500 15px "DM Mono"')])).then(drawAll).catch(() => {});
-renderer.setAnimationLoop(frame);
-// o mundo 3D entra com fade depois do primeiro frame (o texto já está à vista)
-requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('sv2').classList.add('ready3d')));
+// os materiais compilam em segundo plano; o mundo 3D entra com fade depois do primeiro frame (o texto já está à vista)
+lighten(scene, fgScene);
+start({ renderer, scene, camera, lenis, extra: [[fgR, fgScene, fgCam]], begin(){
+  last = t0 = performance.now();
+  renderer.setAnimationLoop(frame);
+  requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('sv2').classList.add('ready3d')));
+} });

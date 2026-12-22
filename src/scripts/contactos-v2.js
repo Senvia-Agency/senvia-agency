@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Q as PERF, governor, start, lighten, phoneKit } from './v2-shared.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import Lenis from 'lenis';
 
@@ -24,14 +25,14 @@ function rng(seed){ let s = seed >>> 0; return () => { s = (s * 1664525 + 101390
 
 /* ================= motor ================= */
 const canvas = document.getElementById('world');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: innerWidth >= 760, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: PERF.antialias, powerPreference: 'high-performance' });
 const MOBILE0 = innerWidth < 760;
-renderer.setPixelRatio(Math.min(devicePixelRatio, MOBILE0 ? 1.5 : 2));
+renderer.setPixelRatio(PERF.dpr);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 0.9;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = PERF.shadowType;
 const ANISO = renderer.capabilities.getMaxAnisotropy();
 const scene = new THREE.Scene();
 const DAY = new THREE.Color(0xEEF2F3), NIGHT = new THREE.Color(0x0B1F2A);
@@ -45,7 +46,7 @@ const camera = new THREE.PerspectiveCamera(FOV, innerWidth / innerHeight, 0.6, 2
 const hemi = new THREE.HemisphereLight(0xFFFFFF, 0xB9C6CD, 1.0); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xFFF6EA, 2.2);
 sun.position.set(-9, 16, 7); sun.castShadow = true;
-sun.shadow.mapSize.set(MOBILE0 ? 1024 : 2048, MOBILE0 ? 1024 : 2048);
+sun.shadow.mapSize.set(PERF.shadowSize, PERF.shadowSize);
 Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 60 });
 sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02;
 scene.add(sun, sun.target);
@@ -336,6 +337,8 @@ const phone = (() => {
   const SW = 432, SH = 900, K = mkCv(SW, SH);
   const scrMat = new THREE.MeshBasicMaterial({ map: K.tex, toneMapped: false });
   const scr = mesh(rrPlane(0.71, 1.48, 0.085), scrMat, 0.08); scr.userData.noShadow = true; root.add(scr);
+  // ilha com a câmara, reflexo do vidro e botões de lado
+  { const kit = phoneKit({ W, H: D, T: 0.075, sw: 0.71, sh: 1.48, sr: 0.085, z: 0.08 }); kit.g.rotation.x = -Math.PI / 2; root.add(kit.g); }
   let prog = 0.2, shown = -1;
   const draw = () => {
     const c = K.c, n = CHAT.length, vis = Math.min(n, Math.floor(prog * n) + 1), typing = vis < n && CHAT[vis][0] === 'them' && prog * n - (vis - 1) > 0.45;
@@ -561,10 +564,15 @@ function frame(now){
   if (past) return;
   renderer.render(scene, camera);
 }
-function loop(now){ lenis?.raf(now); frame(now); requestAnimationFrame(loop); }
-requestAnimationFrame(loop);
-// o mundo 3D entra com fade depois do primeiro frame (o texto já está à vista)
-requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('sv2').classList.add('ready3d')));
+const gov = governor(renderer);
+function loop(now){ lenis?.raf(now); gov(Math.min(0.05, Math.max(0, (now - last) / 1000))); frame(now); requestAnimationFrame(loop); }
+// os materiais compilam em segundo plano; o mundo 3D entra com fade depois do primeiro frame
+lighten(scene);
+start({ renderer, scene, camera, lenis, begin(){
+  last = performance.now();
+  requestAnimationFrame(loop);
+  requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('sv2').classList.add('ready3d')));
+} });
 Promise.all([UI(500, 16), UI(600, 16), UI(700, 16), UI(800, 16), MONO(16)].map((f) => document.fonts.load(f))).then(() => {
   OBJS.forEach((o) => o.draw?.()); layout();
 });

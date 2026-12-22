@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Q as PERF, governor, start, lighten, phoneKit, glare, lens, mark } from './v2-shared.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import Lenis from 'lenis';
 
@@ -25,14 +26,14 @@ function rng(seed){ let s = seed >>> 0; return () => { s = (s * 1664525 + 101390
 
 /* ================= motor ================= */
 const canvas = document.getElementById('world');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: innerWidth >= 760, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: PERF.antialias, powerPreference: 'high-performance' });
 const MOBILE0 = innerWidth < 760;
-renderer.setPixelRatio(Math.min(devicePixelRatio, MOBILE0 ? 1.5 : 2));
+renderer.setPixelRatio(PERF.dpr);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = PERF.shadowType;
 const ANISO = renderer.capabilities.getMaxAnisotropy();
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xC9A97E);
@@ -45,7 +46,7 @@ const camera = new THREE.PerspectiveCamera(FOV, innerWidth / innerHeight, 0.6, 1
 const hemi = new THREE.HemisphereLight(0xFFF8EE, 0xB0936C, 1.1); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xFFF1DE, 3.0);
 sun.castShadow = true;
-sun.shadow.mapSize.set(MOBILE0 ? 1024 : 2048, MOBILE0 ? 1024 : 2048);
+sun.shadow.mapSize.set(PERF.shadowSize, PERF.shadowSize);
 Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 90 });
 sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.025;
 scene.add(sun, sun.target);
@@ -322,6 +323,16 @@ const laptop = (() => {
   const SC = mkCv(SCREEN_W, SCREEN_H);
   const scrMat = new THREE.MeshBasicMaterial({ map: SC.tex, toneMapped: false });
   const scr = mesh(new THREE.PlaneGeometry(3.04, 1.9).rotateX(Math.PI / 2), scrMat, -0.005); scr.position.z = 1.1 + 0.04; scr.userData.noShadow = true; hinge.add(scr);
+  // detalhes: reflexo do vidro, câmara, marca na tampa, dobradiça, portas e o rebaixo para abrir
+  {
+    const gl = glare(3.04, 1.9); gl.rotation.x = Math.PI / 2; gl.position.set(0, -0.0065, 1.14); hinge.add(gl);
+    const cam = lens(0.014); cam.rotation.x = Math.PI / 2; cam.position.set(0, -0.004, 2.125); hinge.add(cam);
+    const mk = mark(0.5, 0xEEF2F4); mk.rotation.x = -Math.PI / 2; mk.position.set(0, 0.0515, 1.1); hinge.add(mk);
+    const dark = new THREE.MeshStandardMaterial({ color: 0x14181B, roughness: 0.5, metalness: 0.4 });
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.3, 16).rotateZ(Math.PI / 2), dark); bar.position.set(0, 0.085, -1.12); root.add(bar);
+    [[-1.652, -0.75], [-1.652, -0.52], [1.652, -0.75]].forEach(([x, z], k) => { const p = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, k === 2 ? 0.05 : 0.13), dark); p.position.set(x, 0.045, z); root.add(p); });
+    const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.014, 0.02), dark); scoop.position.set(0, 0.08, 1.122); root.add(scoop);
+  }
   // manual: tempo que o ecrã fica parado depois de o visitante escolher um cartão
   let cur = 0, prev = 0, tr = 1, hold = 0, manual = 0;
   const show = (k) => { if (k === cur) return; prev = cur; cur = k; tr = 0; hold = 0; sceneChanged(k); };
@@ -459,6 +470,8 @@ const phone = (() => {
   const SW = 432, SH = 900, K = mkCv(SW, SH), LIST = mkCv(SW, 1500);
   const scrMat = new THREE.MeshBasicMaterial({ map: K.tex, toneMapped: false });
   const scr = mesh(rrPlane(0.71, 1.48, 0.085), scrMat, 0.08); scr.userData.noShadow = true; root.add(scr);
+  // ilha com a câmara, reflexo do vidro e botões de lado
+  { const kit = phoneKit({ W, H: D, T: 0.075, sw: 0.71, sh: 1.48, sr: 0.085, z: 0.08 }); kit.g.rotation.x = -Math.PI / 2; root.add(kit.g); }
   let off = 0, offT = 0, hold = 0, listH = 0;
   const drawList = () => {
     const c = LIST.c; c.clearRect(0, 0, SW, 1500); let y = 0;
@@ -753,10 +766,15 @@ function frame(now){
   if (past) return;
   renderer.render(scene, camera);
 }
-function loop(now){ lenis?.raf(now); frame(now); requestAnimationFrame(loop); }
-requestAnimationFrame(loop);
-// o mundo 3D entra com fade depois do primeiro frame (o texto já está à vista)
-requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('sv2').classList.add('ready3d')));
+const gov = governor(renderer);
+function loop(now){ lenis?.raf(now); gov(Math.min(0.05, Math.max(0, (now - last) / 1000))); frame(now); requestAnimationFrame(loop); }
+// os materiais compilam em segundo plano; o mundo 3D entra com fade depois do primeiro frame
+lighten(scene);
+start({ renderer, scene, camera, lenis, begin(){
+  last = performance.now();
+  requestAnimationFrame(loop);
+  requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('sv2').classList.add('ready3d')));
+} });
 // letras dos canvas: redesenhar quando a Inter e a Caveat carregarem
 Promise.all([UI(400, 16), UI(600, 16), UI(700, 16), UI(800, 16), HAND(40), HAND(40, 500), MONO(16)].map((f) => document.fonts.load(f))).then(() => {
   OBJS.forEach((o) => o.draw?.()); layout();

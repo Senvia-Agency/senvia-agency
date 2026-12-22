@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Q as PERF, governor, start, lighten, rrFace, glare, lens, mark } from './v2-shared.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import Lenis from 'lenis';
 
@@ -23,13 +24,13 @@ const MONO = (s, w = 500) => `${w} ${s}px "DM Mono", ui-monospace, Consolas, mon
 
 /* ================= motor ================= */
 const canvas = document.getElementById('world');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: innerWidth >= 760, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: PERF.antialias, powerPreference: 'high-performance' });
 const MOBILE0 = innerWidth < 760;
-renderer.setPixelRatio(Math.min(devicePixelRatio, MOBILE0 ? 1.5 : 2));
+renderer.setPixelRatio(PERF.dpr);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = PERF.shadowType;
 const ANISO = renderer.capabilities.getMaxAnisotropy();
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xEEF2F3);
@@ -40,7 +41,7 @@ const camera = new THREE.PerspectiveCamera(FOV, innerWidth / innerHeight, 0.3, 1
 scene.add(new THREE.HemisphereLight(0xFFFFFF, 0xC8D2D6, 1.25));
 const sun = new THREE.DirectionalLight(0xFFF6EA, 2.3);
 sun.position.set(-5, 9, 7); sun.castShadow = true;
-sun.shadow.mapSize.set(MOBILE0 ? 1024 : 2048, MOBILE0 ? 1024 : 2048);
+sun.shadow.mapSize.set(PERF.shadowSize, PERF.shadowSize);
 Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 1, far: 30 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
 scene.add(sun, sun.target);
@@ -270,9 +271,13 @@ const monitor = (() => {
   const neck = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.25, 0.08), alu); neck.position.set(0, 0.62, -0.12); neck.rotation.x = -0.06; root.add(neck);
   const scrG = new THREE.Group(); scrG.position.set(0, MON.y, -0.08); root.add(scrG);
   const frame = new THREE.Mesh(slab(4.5, 2.82, 0.1, 0.12, 0.02).rotateX(Math.PI / 2), body); frame.position.z = -0.05; scrG.add(frame);
-  const glass = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.72), new THREE.MeshStandardMaterial({ color: 0x07090B, roughness: 0.1, metalness: 0.2 })); glass.position.z = 0.052; glass.userData.noShadow = true; scrG.add(glass);
+  const glass = new THREE.Mesh(rrFace(4.4, 2.72, 0.08), new THREE.MeshStandardMaterial({ color: 0x07090B, roughness: 0.1, metalness: 0.2 })); glass.position.z = 0.052; glass.userData.noShadow = true; scrG.add(glass);
   const scrMat = new THREE.MeshBasicMaterial({ map: SCR.tex, toneMapped: false });
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(4.26, 2.61), scrMat); screen.position.z = 0.056; screen.userData.noShadow = true; scrG.add(screen);
+  const screen = new THREE.Mesh(rrFace(4.26, 2.61, 0.035), scrMat); screen.position.z = 0.056; screen.userData.noShadow = true; scrG.add(screen);
+  // detalhes: reflexo do vidro, câmara por cima do ecrã e a marca na base
+  { const gl = glare(4.26, 2.61, 0.035); gl.position.z = 0.0575; scrG.add(gl);
+    const cam = lens(0.014); cam.position.set(0, 1.3325, 0.054); scrG.add(cam);
+    const mk = mark(0.24, 0xF1F4F6); mk.rotation.x = -Math.PI / 2; mk.position.set(0, 0.0408, 0.2); root.add(mk); }
   return addObj({ key: 'monitor', label: 'O teu computador', root, pos: V3(0, 0, -0.75), R: [2.6, 2.5] });
 })();
 const keyboard = (() => {
@@ -459,9 +464,14 @@ function frame(now){
   if (past) return;
   renderer.render(scene, camera);
 }
-function loop(now){ lenis?.raf(now); frame(now); requestAnimationFrame(loop); }
-requestAnimationFrame(loop);
-// o mundo 3D entra com fade depois do primeiro frame (o texto já está à vista)
-requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('sv2').classList.add('ready3d')));
+const gov = governor(renderer);
+function loop(now){ lenis?.raf(now); gov(Math.min(0.05, Math.max(0, (now - last) / 1000))); frame(now); requestAnimationFrame(loop); }
+// os materiais compilam em segundo plano; o mundo 3D entra com fade depois do primeiro frame
+lighten(scene);
+start({ renderer, scene, camera, lenis, begin(){
+  last = performance.now();
+  requestAnimationFrame(loop);
+  requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('sv2').classList.add('ready3d')));
+} });
 Promise.all([UI(500, 16), UI(600, 16), UI(700, 16), UI(800, 16), MONO(16)].map((f) => document.fonts.load(f))).then(() => { dirty = true; layout(); });
 document.fonts.ready.then(layout);

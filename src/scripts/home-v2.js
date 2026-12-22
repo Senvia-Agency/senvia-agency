@@ -768,38 +768,126 @@ function drawKeyboard(W, D){
   g.strokeStyle = 'rgba(30,45,55,.16)'; g.lineWidth = Math.max(1.5, 0.004 * px); rr(g, tx, ty, tw, th, 16); g.stroke();
   K.tex.needsUpdate = true; return K;
 }
+// ---- peças partilhadas pelos dispositivos ----
+// rectângulo de cantos redondos, com o UV esticado de 0 a 1 (para levar a textura do ecrã)
+function roundedShape(w, h, r){
+  const sp = new THREE.Shape(), x = -w / 2, y = -h / 2; r = Math.min(r, w / 2, h / 2);
+  sp.moveTo(x + r, y); sp.lineTo(x + w - r, y); sp.absarc(x + w - r, y + r, r, -Math.PI / 2, 0, false);
+  sp.lineTo(x + w, y + h - r); sp.absarc(x + w - r, y + h - r, r, 0, Math.PI / 2, false);
+  sp.lineTo(x + r, y + h); sp.absarc(x + r, y + h - r, r, Math.PI / 2, Math.PI, false);
+  sp.lineTo(x, y + r); sp.absarc(x + r, y + r, r, Math.PI, Math.PI * 1.5, false);
+  return sp;
+}
+function roundedPlane(w, h, r){
+  const geo = new THREE.ShapeGeometry(roundedShape(w, h, r), 10), p = geo.attributes.position, uv = geo.attributes.uv;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / w + 0.5, p.getY(i) / h + 0.5);
+  return geo;
+}
+// placa de cantos redondos com as arestas boleadas (corpo de telemóvel, janela), centrada em z
+function slab(w, h, r, depth, bevel){
+  const geo = new THREE.ExtrudeGeometry(roundedShape(w - bevel * 2, h - bevel * 2, Math.max(0.001, r - bevel)),
+    { depth: depth - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 4, curveSegments: 12 });
+  geo.translate(0, 0, -(depth - bevel * 2) / 2); return geo;
+}
+// reflexo do vidro: uma faixa de luz na diagonal, por cima do ecrã
+const GLARE_TEX = (() => { const G = mkCv(256, 256), g = G.g, gr = g.createLinearGradient(0, 256, 256, 0);
+  gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.42, 'rgba(255,255,255,0)'); gr.addColorStop(0.55, 'rgba(255,255,255,.55)');
+  gr.addColorStop(0.62, 'rgba(255,255,255,.12)'); gr.addColorStop(0.78, 'rgba(255,255,255,.3)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256); G.tex.needsUpdate = true; return G.tex; })();
+function glareMat(k = 0.16){ const m = new THREE.MeshBasicMaterial({ map: GLARE_TEX, transparent: true, depthWrite: false, toneMapped: false }); m.userData.k = k; return m; }
+// o símbolo da SENVIA (três losangos), gravado na tampa do portátil
+const MARK_TEX = (() => { const M = mkCv(256, 256), g = M.g; g.fillStyle = '#FFFFFF';
+  [[104, 128, 44], [176, 80, 22], [176, 176, 22]].forEach(([x, y, r]) => { g.save(); g.translate(x, y); g.rotate(Math.PI / 4); rr(g, -r, -r, r * 2, r * 2, r * 0.22); g.fill(); g.restore(); });
+  M.tex.needsUpdate = true; return M.tex; })();
+const glassMat = () => new THREE.MeshPhysicalMaterial({ color: 0x05080B, roughness: 0.14, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.06, transparent: true });
+const rubberMat = () => new THREE.MeshStandardMaterial({ color: 0x1B2227, roughness: 0.9, metalness: 0, transparent: true });
+
 function makeLaptop(tex, sw = 2.5){
-  const g = new THREE.Group(), body = new THREE.MeshPhysicalMaterial({ color: 0xC5CFD5, roughness: 0.32, metalness: 0.35, clearcoat: 0.4, transparent: true });
-  const sh = sw * SCR_RATIO, W = sw + 0.22, D = sh * 0.82, T = 0.075, baseY = -sh / 2 - 0.1;
+  const g = new THREE.Group(), body = new THREE.MeshPhysicalMaterial({ color: 0xCBD3D8, roughness: 0.34, metalness: 0.62, clearcoat: 0.25, clearcoatRoughness: 0.4, transparent: true });
+  const sh = sw * SCR_RATIO, W = sw + 0.22, D = sh * 0.82, T = 0.075, baseY = -sh / 2 - 0.1, front = D - 0.05, top = baseY + T / 2;
   // base: a mesma largura da tampa (como um portátil real), com o teclado e o trackpad desenhados no tampo
-  const base = new THREE.Mesh(new RoundedBoxGeometry(W, T, D, 5, 0.03), body); base.position.set(0, baseY, D / 2 - 0.05); base.castShadow = true; g.add(base);
+  const base = new THREE.Mesh(new RoundedBoxGeometry(W, T, D, 6, 0.034), body); base.position.set(0, baseY, D / 2 - 0.05); base.castShadow = true; g.add(base);
   const kbMat = new THREE.MeshStandardMaterial({ map: drawKeyboard(W, D).tex, roughness: 0.6, metalness: 0.1, transparent: true, depthWrite: false });
-  const kb = new THREE.Mesh(new THREE.PlaneGeometry(W, D).rotateX(-Math.PI / 2), kbMat); kb.position.set(0, baseY + T / 2 + 0.002, D / 2 - 0.05); g.add(kb);
+  const kb = new THREE.Mesh(new THREE.PlaneGeometry(W, D).rotateX(-Math.PI / 2), kbMat); kb.position.set(0, top + 0.002, D / 2 - 0.05); g.add(kb);
+  const dark = new THREE.MeshStandardMaterial({ color: 0x232D34, roughness: 0.5, metalness: 0.4, transparent: true }), rubber = rubberMat();
+  // entalhe à frente, para abrir a tampa com o dedo
+  const scoop = new THREE.Mesh(new RoundedBoxGeometry(W * 0.17, 0.02, 0.05, 3, 0.009), dark); scoop.position.set(0, top - 0.004, front - 0.012); g.add(scoop);
+  // pés de borracha, por baixo
+  [0.1, front - 0.12].forEach((z) => { const foot = new THREE.Mesh(new RoundedBoxGeometry(W * 0.72, 0.016, 0.05, 2, 0.007), rubber); foot.position.set(0, baseY - T / 2 - 0.004, z); g.add(foot); });
+  // portas nos lados: duas USB-C e carregamento à esquerda, USB-C e auscultadores à direita
+  const port = (side, z, len) => { const p = new THREE.Mesh(new RoundedBoxGeometry(0.012, 0.02, len, 2, 0.005), dark); p.position.set(side * (W / 2 - 0.004), baseY + 0.002, z); g.add(p); };
+  port(-1, 0.14, 0.075); port(-1, 0.27, 0.075); port(-1, 0.42, 0.1); port(1, 0.14, 0.075);
+  const jack = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.012, 14).rotateZ(Math.PI / 2), dark); jack.position.set(W / 2 - 0.004, baseY + 0.002, 0.27); g.add(jack);
   // dobradiça: barra escura entre a base e a tampa
-  const hingeMat = new THREE.MeshStandardMaterial({ color: 0x5C6A72, roughness: 0.45, metalness: 0.6, transparent: true });
-  const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, W * 0.82, 16).rotateZ(Math.PI / 2), hingeMat); hinge.position.set(0, baseY + T / 2, -0.02); g.add(hinge);
-  const lid = new THREE.Group(); lid.position.set(0, baseY + T / 2, -0.02); lid.rotation.x = -0.12; g.add(lid);
-  const shell = new THREE.Mesh(new RoundedBoxGeometry(W, sh + 0.24, 0.055, 5, 0.05), body); shell.position.set(0, sh / 2 + 0.12, -0.03); shell.castShadow = true; lid.add(shell);
-  // moldura preta à volta do ecrã, com a câmara em cima
-  const bezelMat = new THREE.MeshStandardMaterial({ color: 0x0B1116, roughness: 0.25, metalness: 0.2, transparent: true });
-  const bezel = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.07, sh + 0.17), bezelMat); bezel.position.set(0, sh / 2 + 0.12, -0.001); lid.add(bezel);
-  const cam = new THREE.Mesh(new THREE.CircleGeometry(0.014, 16), new THREE.MeshBasicMaterial({ color: 0x24323B, transparent: true })); cam.position.set(0, sh + 0.17, 0.001); lid.add(cam);
-  const scr = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh), screenMat(tex)); scr.position.set(0, sh / 2 + 0.1, 0.002); lid.add(scr);
-  g.userData.mats = [body, kbMat, hingeMat, bezelMat, cam.material, scr.material]; return g;
+  const hingeMat = new THREE.MeshStandardMaterial({ color: 0x4E5B63, roughness: 0.4, metalness: 0.7, transparent: true });
+  const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, W * 0.82, 20).rotateZ(Math.PI / 2), hingeMat); hinge.position.set(0, top, -0.02); g.add(hinge);
+  const lid = new THREE.Group(); lid.position.set(0, top, -0.02); lid.rotation.x = -0.12; g.add(lid);
+  const shell = new THREE.Mesh(new RoundedBoxGeometry(W, sh + 0.24, 0.055, 6, 0.046), body); shell.position.set(0, sh / 2 + 0.12, -0.03); shell.castShadow = true; lid.add(shell);
+  // o símbolo na parte de trás da tampa, em metal polido
+  const markMat = new THREE.MeshStandardMaterial({ color: 0xF4F7F8, alphaMap: MARK_TEX, roughness: 0.12, metalness: 0.9, transparent: true, depthWrite: false }); markMat.userData.k = 0.9;
+  const mark = new THREE.Mesh(new THREE.PlaneGeometry(sh * 0.3, sh * 0.3).rotateY(Math.PI), markMat); mark.position.set(0, sh / 2 + 0.12, -0.0585); lid.add(mark);
+  // vidro preto à volta do ecrã, de cantos redondos, com a câmara em cima
+  const bezelMat = glassMat();
+  const bezel = new THREE.Mesh(roundedPlane(W - 0.06, sh + 0.18, 0.045), bezelMat); bezel.position.set(0, sh / 2 + 0.12, -0.0015); lid.add(bezel);
+  const camRing = new THREE.MeshStandardMaterial({ color: 0x2B3941, roughness: 0.3, metalness: 0.7, transparent: true });
+  const cam = new THREE.Mesh(new THREE.CircleGeometry(0.017, 20), camRing); cam.position.set(0, sh + 0.165, 0.0005); lid.add(cam);
+  const lensMat = new THREE.MeshBasicMaterial({ color: 0x0A1E2B, transparent: true });
+  const lens = new THREE.Mesh(new THREE.CircleGeometry(0.008, 16), lensMat); lens.position.set(0, sh + 0.165, 0.001); lid.add(lens);
+  const scr = new THREE.Mesh(roundedPlane(sw, sh, 0.022), screenMat(tex)); scr.position.set(0, sh / 2 + 0.1, 0.002); lid.add(scr);
+  const glare = glareMat(0.13), gl = new THREE.Mesh(roundedPlane(W - 0.06, sh + 0.18, 0.045), glare); gl.position.set(0, sh / 2 + 0.12, 0.004); lid.add(gl);
+  // borracha fina à volta do vidro, que assenta na base quando a tampa fecha
+  const lip = new THREE.Mesh(new RoundedBoxGeometry(W - 0.03, sh + 0.21, 0.006, 3, 0.003), rubber); lip.position.set(0, sh / 2 + 0.12, -0.004); lid.add(lip);
+  g.userData.mats = [body, kbMat, dark, rubber, hingeMat, markMat, bezelMat, camRing, lensMat, scr.material, glare]; return g;
 }
 function makePhone(tex, h = 2.0){
-  const g = new THREE.Group(), body = new THREE.MeshPhysicalMaterial({ color: 0x14232C, roughness: 0.3, metalness: 0.4, clearcoat: 0.8, transparent: true });
-  const shell = new THREE.Mesh(new RoundedBoxGeometry(h * 0.5 + 0.1, h + 0.12, 0.09, 4, 0.12), body); shell.castShadow = true; g.add(shell);
-  const scr = new THREE.Mesh(new THREE.PlaneGeometry(h * 0.5, h), screenMat(tex)); scr.position.z = 0.047; g.add(scr);
-  g.userData.mats = [body, scr.material]; return g;
+  const g = new THREE.Group(), u = h / 2, w = h * 0.5, W = w + 0.1 * u, H = h + 0.12 * u, T = 0.09 * u, R = 0.17 * u;
+  // aro de metal escovado, com as arestas boleadas
+  const frame = new THREE.MeshPhysicalMaterial({ color: 0x33434D, roughness: 0.3, metalness: 0.85, clearcoat: 0.3, transparent: true });
+  const shell = new THREE.Mesh(slab(W, H, R, T, 0.014 * u), frame); shell.castShadow = true; g.add(shell);
+  // vidro da frente, ecrã de cantos redondos e a "ilha" da câmara
+  const glass = glassMat();
+  const face = new THREE.Mesh(roundedPlane(W - 0.03 * u, H - 0.03 * u, R - 0.015 * u), glass); face.position.z = T / 2 + 0.0006; g.add(face);
+  const scr = new THREE.Mesh(roundedPlane(w, h, R - 0.055 * u), screenMat(tex)); scr.position.z = T / 2 + 0.0016; g.add(scr);
+  const islandMat = new THREE.MeshBasicMaterial({ color: 0x05080B, transparent: true });
+  const island = new THREE.Mesh(roundedPlane(0.27 * u, 0.078 * u, 0.039 * u), islandMat); island.position.set(0, h / 2 - 0.085 * u, T / 2 + 0.0026); g.add(island);
+  const lensMat = new THREE.MeshBasicMaterial({ color: 0x14344A, transparent: true });
+  const selfie = new THREE.Mesh(new THREE.CircleGeometry(0.018 * u, 16), lensMat); selfie.position.set(0.085 * u, h / 2 - 0.085 * u, T / 2 + 0.0032); g.add(selfie);
+  const glare = glareMat(0.15), gl = new THREE.Mesh(roundedPlane(W - 0.03 * u, H - 0.03 * u, R - 0.015 * u), glare); gl.position.z = T / 2 + 0.004; g.add(gl);
+  // botões: ligar à direita; ação e volume à esquerda
+  const btn = (side, y, len) => { const b = new THREE.Mesh(new RoundedBoxGeometry(0.016 * u, len * u, 0.034 * u, 2, 0.006 * u), frame); b.position.set(side * (W / 2 + 0.003 * u), y * u, 0); g.add(b); };
+  btn(1, 0.3, 0.26); btn(-1, 0.55, 0.09); btn(-1, 0.36, 0.16); btn(-1, 0.16, 0.16);
+  // costas em vidro, com o módulo das câmaras
+  const backMat = new THREE.MeshPhysicalMaterial({ color: 0x14232C, roughness: 0.28, metalness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12, transparent: true });
+  const back = new THREE.Mesh(roundedPlane(W - 0.03 * u, H - 0.03 * u, R - 0.015 * u).rotateY(Math.PI), backMat); back.position.z = -T / 2 - 0.0006; g.add(back);
+  const bump = new THREE.Mesh(slab(0.4 * u, 0.4 * u, 0.11 * u, 0.03 * u, 0.008 * u), backMat); bump.position.set(W / 2 - 0.27 * u, H / 2 - 0.27 * u, -T / 2 - 0.012 * u); g.add(bump);
+  const ringMat = new THREE.MeshStandardMaterial({ color: 0x55656F, roughness: 0.25, metalness: 0.9, transparent: true });
+  [[-0.085, 0.085], [0.085, -0.085], [-0.085, -0.085]].forEach(([dx, dy], k) => {
+    const cx = W / 2 - 0.27 * u + dx * u, cy = H / 2 - 0.27 * u + dy * u, r = (k < 2 ? 0.07 : 0.055) * u;
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.022 * u, 24).rotateX(Math.PI / 2), ringMat); ring.position.set(cx, cy, -T / 2 - 0.03 * u); g.add(ring);
+    const eye = new THREE.Mesh(new THREE.CircleGeometry(r * 0.68, 20).rotateY(Math.PI), glass); eye.position.set(cx, cy, -T / 2 - 0.0415 * u); g.add(eye);
+    const iris = new THREE.Mesh(new THREE.CircleGeometry(r * 0.3, 16).rotateY(Math.PI), lensMat); iris.position.set(cx, cy, -T / 2 - 0.042 * u); g.add(iris);
+  });
+  g.userData.mats = [frame, glass, scr.material, islandMat, lensMat, glare, backMat, ringMat]; return g;
 }
 function makeWindow(tex, sw = 3.3){
-  const g = new THREE.Group(), body = new THREE.MeshPhysicalMaterial({ color: 0xF9FBFB, roughness: 0.35, clearcoat: 0.6, transparent: true });
-  const sh = sw * SCR_RATIO, frame = new THREE.Mesh(new RoundedBoxGeometry(sw + 0.16, sh + 0.16, 0.08, 4, 0.1), body); frame.castShadow = true; g.add(frame);
-  const scr = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh), screenMat(tex)); scr.position.z = 0.042; g.add(scr);
-  g.userData.mats = [body, scr.material]; return g;
+  const g = new THREE.Group(), body = new THREE.MeshPhysicalMaterial({ color: 0xF9FBFB, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.2, transparent: true });
+  const sh = sw * SCR_RATIO, bar = 0.2, W = sw + 0.16, H = sh + 0.16 + bar, T = 0.08;
+  // janela de programa: moldura clara com a barra de título por cima do ecrã
+  const frame = new THREE.Mesh(slab(W, H, 0.12, T, 0.016), body); frame.position.y = bar / 2; frame.castShadow = true; g.add(frame);
+  const scr = new THREE.Mesh(roundedPlane(sw, sh, 0.05), screenMat(tex)); scr.position.z = T / 2 + 0.002; g.add(scr);
+  const by = sh / 2 + 0.04 + bar / 2, z = T / 2 + 0.002;
+  // os três botões da janela e o nome, na barra
+  const dots = [0xF2695C, 0xF5BE4F, 0x3FC37A].map((c, k) => { const m = new THREE.MeshBasicMaterial({ color: c, transparent: true, toneMapped: false });
+    const d = new THREE.Mesh(new THREE.CircleGeometry(0.034, 20), m); d.position.set(-sw / 2 + 0.07 + k * 0.105, by, z); g.add(d); return m; });
+  const pillMat = new THREE.MeshBasicMaterial({ color: 0xE6ECEF, transparent: true, toneMapped: false });
+  const pill = new THREE.Mesh(roundedPlane(sw * 0.34, 0.085, 0.0425), pillMat); pill.position.set(0, by, z); g.add(pill);
+  const glare = glareMat(0.12), gl = new THREE.Mesh(roundedPlane(sw, sh, 0.05), glare); gl.position.z = T / 2 + 0.004; g.add(gl);
+  // costas mais escuras, para a janela ter corpo quando roda
+  const backMat = new THREE.MeshPhysicalMaterial({ color: 0xDDE5E9, roughness: 0.4, metalness: 0.2, transparent: true });
+  const back = new THREE.Mesh(roundedPlane(W - 0.05, H - 0.05, 0.1).rotateY(Math.PI), backMat); back.position.set(0, bar / 2, -T / 2 - 0.0006); g.add(back);
+  g.userData.mats = [body, scr.material, ...dots, pillMat, glare, backMat]; return g;
 }
-const setOp = (obj, op) => { obj.visible = op > 0.01; obj.userData.mats.forEach(m => { m.opacity = op; }); };
+const setOp = (obj, op) => { obj.visible = op > 0.01; obj.userData.mats.forEach(m => { m.opacity = op * (m.userData.k ?? 1); }); };
 
 // hero: os dois serviços, um de cada lado do título
 const heroLaptop = makeLaptop(SYS_CV.tex), heroPhone = makePhone(PH_CV.tex);
@@ -1348,7 +1436,7 @@ function frame(now){
     }
     s.op += (want - s.op) * damp(dt, 3);
     s.g.visible = s.op > 0.01;
-    s.mats.forEach(m => { m.opacity = s.op; });
+    s.mats.forEach(m => { m.opacity = s.op * (m.userData.k ?? 1); });
     s.frame.castShadow = s.op > 0.6;
     s.g.position.y = 0.3 + Math.sin(t * 0.7 + i) * 0.05 * (REDUCE ? 0 : 1);
   });
